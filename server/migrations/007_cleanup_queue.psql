@@ -1,0 +1,10 @@
+BEGIN;
+CREATE FUNCTION webos_chat.pending_retirements() RETURNS TABLE(subject text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT a.subject FROM webos_management.am_retiring q JOIN webos_identity.account a USING(subject)
+    WHERE a.disabled AND NOT EXISTS(SELECT FROM webos_chat.retirement r WHERE r.subject=a.subject)
+    ORDER BY a.subject
+$$;
+REVOKE ALL ON FUNCTION webos_chat.pending_retirements() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_chat.pending_retirements() TO :"renewal_role";
+COMMIT;

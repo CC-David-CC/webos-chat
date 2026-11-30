@@ -156,3 +156,56 @@ class HistoryConversion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different Chat snapshot"), self.db.transaction():
             conversion.transfer(self.source, self.db, **self.authority)
         self.assertEqual(self.history(self.alex, before=2)["messages"][0]["text"], "Fictional line 1")
+
+    def test_registered_commands_notifications_retries_and_archived_read(self):
+        def command(function, actor, *args):
+            with self.role("webos_qa_chat"):
+                placeholders = ",".join(["%s"] * (len(args) + 2))
+                return self.one(
+                    "SELECT webos_chat." + function + "(" + placeholders + ")",
+                    (actor, self.sids[actor], *args),
+                )
+
+        command("display_name", self.bea, "Straße Σς")
+        for query in ("STRASSE", "σσ"):
+            self.assertEqual(command("search", self.alex, query)["people"][0]["subject"], self.bea)
+        command("contact_command", self.alex, self.bea, "friend-request")
+        self.assertEqual(command("snapshot", self.bea)["contacts"][0]["relationship"], "received")
+        with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+            command("contact_command", self.alex, self.bea, "friend-accept")
+        command("contact_command", self.bea, self.alex, "friend-accept")
+        thread = command("contact_command", self.alex, self.bea, "direct")["id"]
+        self.assertEqual(command("contact_command", self.bea, self.alex, "direct")["id"], thread)
+        before = command("state", self.bea)
+        token = str(uuid4())
+        first = command("send_message", self.alex, thread, token, "Fictional delivery")
+        self.assertEqual(command("send_message", self.alex, thread, token, "Fictional delivery"), first)
+        with self.assertRaises(self.pg.errors.InvalidParameterValue):
+            command("send_message", self.alex, thread, token, "Fictional amendment")
+        after = command("state", self.bea)
+        self.assertEqual(after, {"peers": [self.alex], "revision": before["revision"] + 1})
+        with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+            command("send_message", self.cam, thread, token, "Unassigned")
+        self.assertTrue(command("snapshot", self.bea)["conversations"][0]["unread"])
+        command("mark_read", self.bea, thread, first["id"])
+        self.assertFalse(command("snapshot", self.bea)["conversations"][0]["unread"])
+        command("contact_command", self.bea, self.alex, "friend-remove")
+        with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+            command("send_message", self.alex, thread, str(uuid4()), "Outside friendship")
+        self.queue(self.alex)
+        with self.role("webos_qa_renewal"):
+            self.assertIn(
+                (self.alex,), self.db.execute("SELECT * FROM webos_chat.pending_retirements()").fetchall()
+            )
+        self.retire(self.alex)
+        with self.role("webos_qa_renewal"):
+            self.assertNotIn(
+                (self.alex,), self.db.execute("SELECT * FROM webos_chat.pending_retirements()").fetchall()
+            )
+        self.assertEqual(
+            command("snapshot", self.bea)["conversations"][0]["peer"]["displayName"], "Former member"
+        )
+        with self.assertRaisesRegex(self.pg.errors.InsufficientPrivilege, "read-only"):
+            command("send_message", self.bea, thread, str(uuid4()), "Archived")
+        with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+            command("state", self.alex)

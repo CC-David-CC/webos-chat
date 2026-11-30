@@ -1,0 +1,6 @@
+BEGIN;
+GRANT EXECUTE ON FUNCTION webos_chat.authority(),webos_chat.state(text,uuid),webos_chat.snapshot(text,uuid),
+    webos_chat.search(text,uuid,text),webos_chat.display_name(text,uuid,text),
+    webos_chat.contact_command(text,uuid,text,text),webos_chat.send_message(text,uuid,uuid,uuid,text),
+    webos_chat.mark_read(text,uuid,uuid,bigint) TO :"chat_role";
+COMMIT;

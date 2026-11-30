@@ -18,7 +18,7 @@ Chat uses the signed account gateway for search, contacts and messages. Its
 same-origin stream at `POST /api/chat/live` sends account-specific revision
 notices. Browsers fetch new messages through the signed gateway.
 
-The service creates `chat-state/chat.sqlite3` under its private state root.
+The SQLite configuration creates `chat-state/chat.sqlite3` under its private state root.
 The file stores display names, friendships, conversation membership, messages
 and each member's read position. It reads enabled accounts and active sessions
 from WebOS Accounts. The two stores remain separate. Keep Chat state with the
@@ -45,4 +45,8 @@ python3 server/migrations/migrate_chat.py rehearse --state-root /private/gateway
 python3 server/migrations/migrate_chat.py commit --state-root /private/gateway --migration-service chat_migration
 ```
 
-The registered desktop currently uses the SQLite service described above. The PostgreSQL history and retirement functions have database tests. To include them in the test run, set `WEBOS_CHAT_TEST_DSN` to a disposable QA database containing the migrations, with `webos_qa_chat` and `webos_qa_renewal` as the two grantees. Use a fixture administrator that can assume those roles. The tests roll back their synthetic users and conversations.
+With PostgreSQL Accounts, pass `--postgres-chat-service` and keep `WEBOS_REGISTERED_CHAT=1`. The gateway binds the dedicated role to the issuer database and key. Migrations 004 through 007 add Unicode directory search, profiles, friendship commands, direct messages, read receipts, revision notifications and the retirement-work queue. Apply 006 with `chat_role` and 007 with `renewal_role`. The renewal worker archives Chat for a disabled account queued by Accounts. Other service acknowledgements retain their own lifetimes.
+
+On an existing Chat volume, commit its source conversion first. With the gateway stopped and its PostgreSQL issuer active, run `python3 server/migrations/activate_gateway.py --state-root /private/gateway --issuer-dir /private/issuer --chat-service chat_runtime`. This verifies the source digest against the Chat database, archives the old writer directory and records the binding. A new Chat installation can start with an empty Chat database. Rollback uses the preceding matching gateway volume and database checkpoint together.
+
+To include the PostgreSQL tests in the test run, set `WEBOS_CHAT_TEST_DSN` to a disposable QA database containing the migrations, with `webos_qa_chat` and `webos_qa_renewal` as the two grantees. Use a fixture administrator that can assume those roles. The tests roll back their synthetic users and conversations.

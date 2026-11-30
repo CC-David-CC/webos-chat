@@ -1,0 +1,5 @@
+BEGIN;
+GRANT USAGE ON SCHEMA webos_chat TO :"chat_role",:"renewal_role";
+GRANT EXECUTE ON FUNCTION webos_chat.history(text,uuid,uuid,bigint,bigint) TO :"chat_role";
+GRANT EXECUTE ON FUNCTION webos_chat.retire_account(text) TO :"renewal_role";
+COMMIT;

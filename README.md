@@ -29,3 +29,20 @@ Run the backend tests with the WebOS Storage package on `PYTHONPATH`.
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+### PostgreSQL conversion and history
+
+The migrations under `server/migrations` convert registered Chat on PostgreSQL 16. The WebOS identity and management schemas supply immutable subjects, session revocation and the account retirement queue.
+
+A direct conversation has two candidate keys, its UUID and its ordered pair of immutable subjects. Each participant is derived from that pair. A message has its own numeric ID and its sender's per-conversation retry key. The read position and departure are independent facts keyed by conversation and participant. A foreign key confines the read cursor to a message in the same conversation. Profile names, friendships and change revisions have separate lifetimes. The message counter preserves IDs previously allocated to deleted messages.
+
+Apply 001 and 002 as the schema owner. Apply 003 with the dedicated Chat and renewal role names. The Chat role can read one page for an active registered session and a conversation that belongs to its subject. The renewal role can retire a disabled subject in the Accounts retirement queue. Its receipt makes retries safe. When one participant retires, the other keeps both sides of the transcript. When both retire, the conversation is removed.
+
+On the stopped gateway, run the converter with the migration owner's private libpq service. It derives the source issuer from the retained gateway signing key. Rehearsal rolls back all target writes. Commit rereads and compares all eight original relations and the message high-water mark. A matching snapshot is safe to run again.
+
+```sh
+python3 server/migrations/migrate_chat.py rehearse --state-root /private/gateway --migration-service chat_migration
+python3 server/migrations/migrate_chat.py commit --state-root /private/gateway --migration-service chat_migration
+```
+
+The registered desktop currently uses the SQLite service described above. The PostgreSQL history and retirement functions have database tests. To include them in the test run, set `WEBOS_CHAT_TEST_DSN` to a disposable QA database containing the migrations, with `webos_qa_chat` and `webos_qa_renewal` as the two grantees. Use a fixture administrator that can assume those roles. The tests roll back their synthetic users and conversations.

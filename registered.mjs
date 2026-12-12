@@ -5,17 +5,19 @@ const VIEW = `
     <h1>WebOS Chat</h1>
     <div class="account">
       <span id="connection" role="status">Connecting…</span>
-      <details id="profile">
+      <details id="profile" hidden>
         <summary id="identity">Account</summary>
         <form id="profile-form">
           <label for="display-name">Display name</label>
           <div><input id="display-name" maxlength="64" placeholder="Use username"><button>Save</button></div>
+          <button type="button" id="cancel-profile">Cancel</button>
         </form>
       </details>
     </div>
   </header>
   <p id="notice" role="alert" hidden></p>
-  <main class="chat">
+  <div id="recovery" hidden><span id="failure" role="alert"></span><button id="retry">Retry</button></div>
+  <main class="chat" hidden>
     <aside>
       <nav aria-label="People"><button id="people">Find people and manage friends</button></nav>
       <section>
@@ -25,12 +27,17 @@ const VIEW = `
     </aside>
     <section id="directory" class="directory">
       <h2>Friends</h2>
+      <p id="summary" class="empty"></p>
       <form id="search-form">
         <label for="query">Search registered users</label>
-        <div><input id="query" type="search" maxlength="64" placeholder="Username or display name" required><button>Search</button></div>
+        <div><input autocomplete="off" id="query" type="search" maxlength="64" placeholder="Name or username" required><button>Search</button></div>
       </form>
       <section id="results-panel" hidden>
-        <h3>Search results</h3><div id="results"></div>
+        <div class="results-heading">
+          <h3 id="result-status" role="status">Search results</h3>
+          <button type="button" id="clear-results">Clear search</button>
+        </div>
+        <div id="results"></div>
       </section>
       <section>
         <h3>Friend requests</h3><div id="requests"></div>
@@ -77,9 +84,29 @@ export function mount(host) {
     section.textContent = 'Sign in to use Chat.';
   } else {
     section.innerHTML = VIEW;
-    start(section, chatTransport(host, subject, signal), doc, signal);
+    const transport = chatTransport(host, subject, signal);
+    const unregister = host.commands?.register({
+      id: 'get-chat-summary',
+      description: 'Count friends, pending requests, conversations and unread conversations. No names or messages.',
+      parameters: {},
+    }, async args => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) {
+        throw TypeError('Chat summary takes no arguments.');
+      }
+      return summary(await transport.request('snapshot'));
+    });
+    signal.addEventListener('abort', () => unregister?.(), { once: true });
+    start(section, transport, doc, signal);
   }
   return { element, dispose: () => lifetime.abort() };
+}
+
+function summary({ contacts, conversations }) {
+  const count = relationship => contacts.filter(person => person.relationship === relationship).length;
+  return {
+    friends: count('friend'), incoming: count('received'), outgoing: count('sent'),
+    conversations: conversations.length, unread: conversations.filter(item => item.unread).length,
+  };
 }
 
 function start(view, transport, doc, signal) {
@@ -88,6 +115,8 @@ function start(view, transport, doc, signal) {
   const find = by('#people');
   const back = by('#back');
   const notice = by('#notice');
+  const recovery = by('#recovery');
+  const retryLoad = by('#retry');
   const profile = by('#profile');
   const identity = by('#identity');
   const input = by('#display-name');
@@ -107,7 +136,7 @@ function start(view, transport, doc, signal) {
   let loaded = [];
   let more = false;
   let loading = false;
-  let sending = false;
+  const sending = new Set();
   let reading = false;
   let requestedRead = 0;
   let searchSequence = 0;
@@ -155,17 +184,28 @@ function start(view, transport, doc, signal) {
   function renderSidebar() {
     find.setAttribute('aria-current', String(!selected));
     const items = state.conversations.map(item => {
-      const name = item.peer.displayName;
+      const name = item.archived ? item.peer.displayName : label(item.peer);
       const open = button(name, () => openThread(item.id));
       open.setAttribute('aria-current', String(selected === item.id));
       if (item.archived) open.append(text('span', 'Read-only', 'badge'));
+      if (drafts.get(item.id)?.text.trim() && item.id !== selected) {
+        open.append(text('span', sending.has(item.id) ? 'Sending' : 'Draft', 'badge'));
+      }
       if (item.unread) open.append(text('span', 'Unread', 'badge'));
       return open;
     });
     by('#threads').replaceChildren(...items);
   }
 
-  async function friendship(operation, person) {
+  async function friendship(name, operation, person) {
+    const review = {
+      'Add friend': 'Send a friend request to',
+      'Accept': 'Accept the friend request from',
+      'Decline': 'Decline the friend request from',
+      'Cancel request': 'Cancel the friend request to',
+      'Remove friend': 'Stop exchanging messages with',
+    }[name];
+    if (!doc.defaultView.confirm(review + ' ' + label(person) + '?')) return;
     await transport.request(operation, { peer: person.subject });
     await refresh();
   }
@@ -176,7 +216,7 @@ function start(view, transport, doc, signal) {
     const actions = text('div', '', 'person-actions');
     row.append(actions);
     const relation = contact(person.subject)?.relationship;
-    const action = (name, operation) => button(name, () => friendship(operation, person));
+    const action = (name, operation) => button(name, () => friendship(name, operation, person));
     if (relation === 'friend') {
       actions.append(button('Message', async () => {
         const { id } = await transport.request('direct', { peer: person.subject });
@@ -196,11 +236,14 @@ function start(view, transport, doc, signal) {
   function renderDirectory() {
     const friends = state.contacts.filter(person => person.relationship === 'friend');
     const requests = state.contacts.filter(person => person.relationship !== 'friend');
-    by('#friends').replaceChildren(...(friends.length ? friends.map(personRow) : [text('p', 'No friends yet.', 'empty')]));
+    const empty = requests.length ? 'Accept a request above or search for someone new.' :
+      'Choose Add friend in the search results. When they accept, choose Message to chat.';
+    by('#friends').replaceChildren(...(friends.length ? friends.map(personRow) : [text('p', empty, 'empty')]));
     by('#requests').replaceChildren(...(requests.length ? requests.map(personRow) : [text('p', 'No pending requests.', 'empty')]));
     if (results) {
       const people = results.map(person => contact(person.subject) ?? person);
       by('#results-panel').hidden = false;
+      by('#result-status').textContent = people.length === 25 ? 'First 25 results' : 'Search results · ' + people.length;
       by('#results').replaceChildren(...(people.length ? people.map(personRow) : [text('p', 'No matching users.', 'empty')]));
     }
   }
@@ -217,7 +260,8 @@ function start(view, transport, doc, signal) {
       'You can send direct messages to accepted friends.';
     by('#hint').hidden = maySend;
     message.disabled = !maySend;
-    sendButton.disabled = !maySend || sending;
+    sendButton.disabled = !maySend || sending.has(current.id);
+    sendButton.textContent = sending.has(current.id) ? 'Sending…' : 'Send';
   }
 
   function renderHistory(scroll) {
@@ -309,7 +353,16 @@ function start(view, transport, doc, signal) {
         getUpdate = false;
         const previous = state;
         state = await transport.request('snapshot');
+        profile.hidden = by('.chat').hidden = false;
+        recovery.hidden = true;
+        const counts = summary(state);
+        by('#summary').hidden = !state.contacts.length && !state.conversations.length;
+        by('#summary').textContent = [
+          'Friends ' + counts.friends, 'Incoming ' + counts.incoming, 'Sent requests ' + counts.outgoing,
+          'Chats ' + counts.conversations, 'Unread ' + counts.unread,
+        ].join(' · ');
         identity.textContent = label(state.me);
+        identity.title = 'Edit display name for @' + state.me.username;
         if (!profile.open) input.value = state.me.displayName === state.me.username ? '' : state.me.displayName;
         let resultsChanged = false;
         const threadsChanged = JSON.stringify(previous?.conversations) !== JSON.stringify(state.conversations);
@@ -333,38 +386,101 @@ function start(view, transport, doc, signal) {
         renderConversation();
         const peer = thread()?.peer;
         const previousPeer = previous?.conversations.find(item => item.id === selected)?.peer;
-        if (loaded.length && peer && previousPeer?.displayName !== peer.displayName) renderHistory(false);
+        const renamed = previous?.me.displayName !== state.me.displayName || previousPeer?.displayName !== peer?.displayName;
+        if (loaded.length && peer && renamed) renderHistory(false);
         if (selected && !loading) await readNew(selected, selectionGeneration);
       }
     })();
     try {
       await syncing;
     } catch (error) {
-      if (!signal.aborted) report(error.message || 'Chat is unavailable.');
+      if (!signal.aborted) {
+        by('#failure').textContent = error.message || 'Chat is unavailable.';
+        recovery.hidden = false;
+        if (!state) retryLoad.focus();
+      }
     } finally {
       syncing = false;
       if (getUpdate && !signal.aborted) void refresh();
     }
   }
 
-  on(find, 'click', run(() => state && openThread(null)));
+  on(retryLoad, 'click', run(async () => {
+    retryLoad.disabled = true;
+    try {
+      await refresh();
+      if (recovery.hidden) (selected ? log : query).focus();
+    } finally {
+      retryLoad.disabled = false;
+      if (!recovery.hidden) retryLoad.focus();
+    }
+  }));
+  on(find, 'click', run(async () => {
+    if (!state) return;
+    await openThread(null);
+    query.focus();
+  }));
   on(back, 'click', run(async () => {
     await openThread(null);
     find.focus();
   }));
+  function closeProfile() {
+    profile.open = false;
+    input.value = state.me.displayName === state.me.username ? '' : state.me.displayName;
+    identity.focus();
+  }
+  on(profile, 'toggle', () => {
+    if (profile.open) input.focus();
+    else if (state) input.value = state.me.displayName === state.me.username ? '' : state.me.displayName;
+  });
+  on(profile, 'keydown', event => {
+    if (event.key !== 'Escape' || !profile.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeProfile();
+  });
+  on(by('#cancel-profile'), 'click', closeProfile);
   on(by('#profile-form'), 'submit', run(async () => {
     await transport.request('display-name', { name: input.value });
-    profile.open = false;
+    closeProfile();
     await refresh();
   }));
+  function invalidateResults() {
+    ++searchSequence;
+    results = undefined;
+    by('#results-panel').hidden = true;
+    by('#results').replaceChildren();
+  }
+  on(query, 'input', () => {
+    invalidateResults();
+    if (notice.textContent === 'Enter a username or display name.') report();
+  });
+  on(by('#clear-results'), 'click', () => {
+    invalidateResults();
+    query.value = '';
+    query.focus();
+  });
   on(by('#search-form'), 'submit', run(async () => {
-    if (!state) await refresh();
-    if (!state) return;
-    const sequence = ++searchSequence;
-    const found = await transport.request('search', { query: query.value });
-    if (sequence !== searchSequence || signal.aborted) return;
-    results = found.people;
-    renderDirectory();
+    invalidateResults();
+    const term = query.value.trim();
+    if (!term) {
+      query.focus();
+      throw Error('Enter a username or display name.');
+    }
+    const sequence = searchSequence;
+    by('#results-panel').hidden = false;
+    by('#result-status').textContent = 'Searching…';
+    try {
+      const found = await transport.request('search', { query: term });
+      if (sequence !== searchSequence || signal.aborted) return;
+      results = found.people;
+      renderDirectory();
+    } catch (error) {
+      if (sequence !== searchSequence || signal.aborted) return;
+      invalidateResults();
+      query.focus();
+      throw error;
+    }
   }));
   on(older, 'click', run(async () => {
     if (loading || !selected || !loaded.length) return;
@@ -387,24 +503,45 @@ function start(view, transport, doc, signal) {
       void refresh();
     }
   }));
+  on(message, 'input', () => {
+    if (notice.textContent === 'Type a message before sending.') report();
+  });
   on(compose, 'submit', run(async () => {
-    if (!selected || message.disabled || sending) return;
+    if (!selected || message.disabled || sending.has(selected)) return;
     const id = selected;
     const body = message.value.trim();
-    if (!body) return;
+    if (!body) {
+      message.focus();
+      throw Error('Type a message before sending.');
+    }
     const prior = drafts.get(id)?.retry;
     const retry = prior?.body === body ? prior : { body, clientId: crypto.randomUUID() };
     drafts.set(id, { text: message.value, retry });
-    sending = true;
+    sending.add(id);
     renderConversation();
     try {
       await transport.request('send', { conversation: id, ...retry });
-      if (selected === id && message.value.trim() === body) message.value = '';
-      drafts.delete(id);
+      // A send may finish after typing the next message and opening another chat.
+      const latest = selected === id ? message.value : drafts.get(id)?.text ?? '';
+      if (latest.trim() === body || !latest.trim()) {
+        if (selected === id) message.value = '';
+        drafts.delete(id);
+      } else {
+        drafts.set(id, { text: latest });
+      }
       await refresh();
+    } catch (error) {
+      if (selected === id) {
+        if (message.value.trim() !== body) throw error;
+        throw Error((error.message || 'Message not confirmed.') + ' Check the chat or retry this draft.');
+      }
+      if (!signal.aborted) report('A message could not be confirmed. Check the draft before retrying.');
     } finally {
-      sending = false;
-      renderConversation();
+      sending.delete(id);
+      if (!signal.aborted) {
+        renderConversation();
+        if (selected !== id) renderSidebar();
+      }
     }
   }));
   on(log, 'scroll', () => void markRead());

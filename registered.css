@@ -63,3 +63,37 @@
   .registered :is(button, input) { min-height: 44px; }
   .registered #compose { padding-block: .45rem .55rem; }
 }
+
+.registered #summary { margin: -.25rem 0 .9rem; line-height: 1.5; font-size: .85rem; }
+.registered #recovery, .registered .results-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.registered #recovery { padding: .75rem 1rem; background: var(--sidebar); }
+.registered #failure, .registered .message strong, .registered #conversation-title { overflow-wrap: anywhere; }
+.registered .results-heading h3 { margin: 0; }
+.registered :is(#retry, #clear-results, #cancel-profile) {
+  padding: .45rem .6rem;
+  color: var(--accent);
+  background: var(--control);
+  border: 1px solid var(--outline);
+  border-radius: .35rem;
+}
+.registered #cancel-profile { margin-top: .6rem; }
+.registered .account, .registered #profile, .registered #threads { min-width: 0; }
+.registered #profile summary { max-width: 18rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.registered #profile-form { top: calc(100% + .5rem); width: min(19rem, 90cqw); min-width: 0; }
+.registered #threads button { gap: .45rem; flex-wrap: wrap; min-width: 0; }
+.registered .message header { flex-wrap: wrap; }
+@container (max-width: 560px) {
+  .registered .directory { padding: .9rem; }
+  .registered .top { padding: .35rem .75rem; gap: .5rem; }
+  .registered h1 { white-space: nowrap; font-size: 1rem; }
+  .registered .account { flex: 1; flex-direction: column-reverse; align-items: end; gap: 0; }
+  .registered #profile { max-width: 100%; }
+  .registered #profile summary { display: list-item; max-width: 100%; padding-block: .5rem; }
+  .registered #connection { font-size: .75rem; }
+}

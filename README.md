@@ -1,4 +1,25 @@
-# WebOS Chat local prototype
+# WebOS Chat
+
+## Start a conversation
+
+Sign in and choose **System Tools → WebOS Chat**. Search by name or username, then review the username before sending a friend request. Use **Message** after the other person accepts. Your account menu at the top changes your display name. Press Escape or choose Cancel to abandon an edit.
+
+Use **Send** or Enter to submit the current message. If a reply is interrupted, check the conversation and retry the same text in the same window. A retry reuses the message identifier to prevent an extra copy. A new draft survives switching conversations while the window is open. Closing the window discards drafts. Sent messages remain in account history. Removing a friend stops further sends and leaves existing history available.
+
+The mounted signed-in app provides the read-only command `get-chat-summary` with an empty object as input. The command uses the same authorized Chat snapshot as the Friends view. It returns counts for `friends`, `incoming`, `outgoing`, `conversations` and `unread`. The last field counts unread conversations. Calling it leaves read positions unchanged. Extra input, a closed window, a changed session or a failed gateway request results in an error. Names and message text stay out of the response. Sending and contact changes require the interactive controls.
+
+## Browser verification
+
+On 12 December 2026, Chromium 141 passed mounted Chat tests with Intel UHD 620 and SwiftShader at 320, 390, 820 and 1366 CSS pixels. The two narrow layouts used touch emulation. These checks used the SQLite dispatcher, synthetic accounts and messages, the Desktop command registry and simulated stream notices. They covered profile changes, cancelled requests, interrupted replies, preserving newer drafts, unread counts, opening older history and read-only archives. Separate local Desktop checks confirmed that guests could not launch Chat from System Tools. The tests did not exercise real delivery, production accounts, the PostgreSQL gateway or a physical phone.
+
+Run the following from the app repository in an environment with the WebOS storage package, Python Playwright and Chromium. The browser test intercepts all routes and uses a temporary database. Set `REGISTRY` to the WebOS Desktop command registry path.
+
+```sh
+python3 tests/chat_browser.py --registry "$REGISTRY" --renderer gpu --width 320 390 820 1366
+python3 tests/chat_browser.py --registry "$REGISTRY" --renderer software --width 320 390 820 1366
+```
+
+## Standalone local prototype
 
 Serve this directory over loopback and open http://127.0.0.1:8782 in a browser.
 
